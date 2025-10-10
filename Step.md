@@ -227,6 +227,81 @@ public static Path gunzip(Path gzFile, Path outputDir) throws IOException {
 }
 ```
 
+test 
+```
+package com.example.batch.util;
+
+import org.junit.jupiter.api.*;
+import static org.assertj.core.api.Assertions.*;
+
+import java.io.*;
+import java.nio.file.*;
+import java.util.zip.*;
+
+class ZipUtilsTest {
+
+    private Path tempDir;
+
+    @BeforeEach
+    void setUp() throws IOException {
+        tempDir = Files.createTempDirectory("ziputil-test-");
+    }
+
+    @AfterEach
+    void tearDown() throws IOException {
+        // Nettoyage récursif
+        Files.walk(tempDir)
+             .sorted((a, b) -> b.compareTo(a)) // delete children first
+             .forEach(path -> {
+                 try { Files.deleteIfExists(path); } catch (IOException ignored) {}
+             });
+    }
+
+    @Test
+    void testUnzip_shouldExtractFileCorrectly() throws IOException {
+        // given : un zip contenant un fichier test.txt
+        Path zipFile = tempDir.resolve("test.zip");
+        Path sourceFile = tempDir.resolve("source.txt");
+        Files.writeString(sourceFile, "hello zip");
+
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(zipFile))) {
+            zos.putNextEntry(new ZipEntry("test.txt"));
+            Files.copy(sourceFile, zos);
+            zos.closeEntry();
+        }
+
+        // when : on décompresse dans /unzipped
+        Path outputDir = tempDir.resolve("unzipped");
+        Path extracted = ZipUtils.unzip(zipFile, outputDir);
+
+        // then
+        assertThat(extracted).exists();
+        assertThat(Files.readString(extracted)).isEqualTo("hello zip");
+        assertThat(extracted.getFileName().toString()).isEqualTo("test.txt");
+    }
+
+    @Test
+    void testGunzip_shouldDecompressCorrectly() throws IOException {
+        // given : un fichier texte compressé en GZ
+        Path gzFile = tempDir.resolve("sample.txt.gz");
+        Path sourceFile = tempDir.resolve("sample.txt");
+        Files.writeString(sourceFile, "hello gzip");
+
+        try (GZIPOutputStream gos = new GZIPOutputStream(Files.newOutputStream(gzFile))) {
+            Files.copy(sourceFile, gos);
+        }
+
+        // when : on décompresse avec ZipUtils.gunzip()
+        Path outputDir = tempDir.resolve("gunzipped");
+        Path result = ZipUtils.gunzip(gzFile, outputDir);
+
+        // then
+        assertThat(result).exists();
+        assertThat(Files.readString(result)).isEqualTo("hello gzip");
+        assertThat(result.getFileName().toString()).isEqualTo("sample.txt");
+    }
+}
+```
 <p class="p1"><span class="s1"><hr></span></p>
 </body>
 </html>
