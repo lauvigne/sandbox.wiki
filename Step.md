@@ -166,6 +166,66 @@ public FlatFileItemReader&lt;MyRecord&gt; reader(@Value(&quot;#{stepExecutionCon
                 .waitFor();
     }
 }</code></pre>
+```
+package com.example.batch.util;
+
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
+
+public class ZipUtils {
+
+    /**
+     * Décompresse un fichier ZIP dans un répertoire cible.
+     *
+     * @param zipFile    le fichier ZIP à décompresser
+     * @param outputDir  le répertoire de sortie (sera créé s'il n'existe pas)
+     * @return le Path du premier fichier extrait (utile pour ton batch)
+     */
+    public static Path unzip(Path zipFile, Path outputDir) throws IOException {
+        Files.createDirectories(outputDir);
+
+        Path firstExtracted = null;
+
+        try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(zipFile))) {
+            ZipEntry entry;
+            while ((entry = zis.getNextEntry()) != null) {
+                Path newPath = outputDir.resolve(entry.getName()).normalize();
+
+                if (!newPath.startsWith(outputDir)) {
+                    throw new IOException("Tentative de traversal path: " + entry.getName());
+                }
+
+                if (entry.isDirectory()) {
+                    Files.createDirectories(newPath);
+                } else {
+                    Files.createDirectories(newPath.getParent());
+                    Files.copy(zis, newPath, StandardCopyOption.REPLACE_EXISTING);
+                    if (firstExtracted == null) {
+                        firstExtracted = newPath;
+                    }
+                }
+                zis.closeEntry();
+            }
+        }
+
+        return firstExtracted;
+    }
+
+public static Path gunzip(Path gzFile, Path outputDir) throws IOException {
+    Files.createDirectories(outputDir);
+    String fileName = gzFile.getFileName().toString().replaceFirst("\\.gz$", "");
+    Path outputFile = outputDir.resolve(fileName);
+
+    try (var gis = new java.util.zip.GZIPInputStream(Files.newInputStream(gzFile))) {
+        Files.copy(gis, outputFile, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    return outputFile;
+}
+}
+```
 
 <p class="p1"><span class="s1"><hr></span></p>
 </body>
