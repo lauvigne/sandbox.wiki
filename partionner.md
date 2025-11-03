@@ -20,6 +20,8 @@ Spring Batch fournit ça nativement avec :
 
 ⚙️ 2️⃣ Structure du job
 
+
+```
 [ masterStep ] → crée les partitions
         ↓
    [ slaveStep ]
@@ -29,6 +31,7 @@ Spring Batch fournit ça nativement avec :
    | Partition2 | → lit lignes 10 001–20 000
    | Partition3 | → ...
    +------------+
+```
 
 Chaque partition aura son propre FlatFileItemReader
 avec un offset (startLine) et une limite (endLine).
@@ -175,18 +178,20 @@ public Job importJob(JobRepository repo, Step masterStep) {
 🧠 4️⃣ Points importants
 
 Élément	Détails
-✅ Fichier non splitté physiquement	chaque reader lit une plage de lignes
-✅ @StepScope	obligatoire pour injecter stepExecutionContext
-⚠️ FlatFileItemReader non thread-safe	1 instance par partition ✔️
-⚙️ taskExecutor	gère le parallélisme (limité à 4 threads ici)
-💾 linesToSkip + maxItemCount	contrôle les bornes de lecture
+* ✅ Fichier non splitté physiquement	chaque reader lit une plage de lignes
+* ✅ @StepScope	obligatoire pour injecter stepExecutionContext
+* ⚠️ FlatFileItemReader non thread-safe	1 instance par partition ✔️
+* ⚙️ taskExecutor	gère le parallélisme (limité à 4 threads ici)
+* 💾 linesToSkip + maxItemCount	contrôle les bornes de lecture
+
+
 Excellent 👌 — voici la variante “smart partitioner” complète que tu peux copier telle quelle dans ton projet.
 Elle gère automatiquement :
 
-✅ le header (qu’il ignore proprement)
-✅ les fichiers dont la taille n’est pas un multiple de ton chunk
-✅ la création dynamique des partitions équilibrées
-✅ le parallélisme configurable (threads limités)
+* ✅ le header (qu’il ignore proprement)
+* ✅ les fichiers dont la taille n’est pas un multiple de ton chunk
+* ✅ la création dynamique des partitions équilibrées
+* ✅ le parallélisme configurable (threads limités)
 
 ⸻
 
@@ -380,12 +385,12 @@ public Job importJob(JobRepository repo, Step masterStep) {
 🧠 7️⃣ Points clés de ce “Smart Partitioner”
 
 Élément	Détail
-✅ countLines()	compte les lignes une fois, ignore le header
-✅ startLine/endLine	bornes précises, sans chevauchement
-✅ linesToSkip + maxItemCount	contrôle de lecture du Reader
-✅ Multi-thread	ThreadPoolTaskExecutor gère le parallélisme
-⚠️ Sécurité	1 FlatFileItemReader par partition (thread-safe)
-🧩 Adaptable	tu peux injecter dynamiquement le filePath depuis JobParameters
+* ✅ countLines()	compte les lignes une fois, ignore le header
+* ✅ startLine/endLine	bornes précises, sans chevauchement
+* ✅ linesToSkip + maxItemCount	contrôle de lecture du Reader
+* ✅ Multi-thread	ThreadPoolTaskExecutor gère le parallélisme
+* ⚠️ Sécurité	1 FlatFileItemReader par partition (thread-safe)
+* 🧩 Adaptable	tu peux injecter dynamiquement le filePath depuis JobParameters
 
 
 ⸻
