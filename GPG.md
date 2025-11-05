@@ -1,113 +1,128 @@
-<html>
-<head>
+```
+package fr.calitech.test.batch.backend.utils;
 
-</head>
-<body>
-
-<p class="p3"><span class="s3"><h3><b>✅ Exemple : déchiffrer un fichier GPG avec BouncyCastle</b></h3></span></p>
-
-
-<pre><code>
 import org.bouncycastle.bcpg.ArmoredOutputStream;
+import org.bouncycastle.jce.provider.BouncyCastleProvider;
 import org.bouncycastle.openpgp.*;
 import org.bouncycastle.openpgp.operator.jcajce.*;
-import org.bouncycastle.jce.provider.BouncyCastleProvider;
 
 import java.io.*;
-import java.nio.file.*;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.SecureRandom;
 import java.security.Security;
 import java.util.Date;
 
-public class GpgUtils {
+import static org.bouncycastle.bcpg.CompressionAlgorithmTags.ZLIB;
+import static org.bouncycastle.bcpg.SymmetricKeyAlgorithmTags.AES_256;
 
+public class GpgUtils {
     static {
         Security.addProvider(new BouncyCastleProvider());
     }
 
+    private GpgUtils() {
+    }
+
+    /** Chiffre un fichier avec une clé publique */
     public static void encryptFile(Path input, Path output, Path publicKeyPath) throws IOException, PGPException {
         PGPPublicKey publicKey;
         try (InputStream keyIn = PGPUtil.getDecoderStream(Files.newInputStream(publicKeyPath))) {
-            PGPPublicKeyRing pubRing = new PGPPublicKeyRing(keyIn, new JcaKeyFingerprintCalculator());
-            publicKey = pubRing.getPublicKey();
+            PGPPublicKeyRing keyRing = new PGPPublicKeyRing(keyIn, new JcaKeyFingerprintCalculator());
+            publicKey = findEncryptionKey(keyRing);
         }
 
-        // Contenu compressé
-        ByteArrayOutputStream literalOut = new ByteArrayOutputStream();
-        PGPCompressedDataGenerator compressor = new PGPCompressedDataGenerator(PGPCompressedData.ZIP);
-        try (OutputStream compressed = compressor.open(literalOut);
-             PGPUtil.CloseableOutputStream literalDataOut =
-                     new PGPLiteralDataGenerator().open(compressed, PGPLiteralData.BINARY,
-                             input.getFileName().toString(),
-                             Files.size(input),
-                             new Date())) {
-            Files.copy(input, literalDataOut);
-        }
-        compressor.close();
+        JcePGPDataEncryptorBuilder encryptorBuilder = new JcePGPDataEncryptorBuilder(AES_256)
+                .setWithIntegrityPacket(true)
+                .setSecureRandom(new SecureRandom())
+                .setProvider("BC");
 
-        // Chiffrement
-        try (OutputStream encryptedOut = new ArmoredOutputStream(Files.newOutputStream(output))) {
-            PGPEncryptedDataGenerator encryptor =
-                    new PGPEncryptedDataGenerator(
-                            new JcePublicKeyKeyEncryptionMethodGenerator(publicKey)
-                                    .setProvider("BC")
-                    );
-            try (OutputStream cOut = encryptor.open(encryptedOut, literalOut.toByteArray().length)) {
-                cOut.write(literalOut.toByteArray());
+        PGPEncryptedDataGenerator encryptor = new PGPEncryptedDataGenerator(encryptorBuilder);
+        encryptor.addMethod(new JcePublicKeyKeyEncryptionMethodGenerator(publicKey).setProvider("BC"));
+
+        try (OutputStream out = new ArmoredOutputStream(Files.newOutputStream(output));
+             OutputStream encryptedOut = encryptor.open(out, new byte[4096])) {
+
+            PGPCompressedDataGenerator compressor = new PGPCompressedDataGenerator(ZLIB);
+            try (OutputStream compressedOut = compressor.open(encryptedOut);
+                 OutputStream literalOut = new PGPLiteralDataGenerator().open(
+                         compressedOut,
+                         PGPLiteralData.BINARY,
+                         input.getFileName().toString(),
+                         Files.size(input),
+                         new Date())) {
+
+                Files.copy(input, literalOut);
             }
         }
     }
 
+    /** Déchiffre un fichier avec une clé privée et passphrase */
     public static void decryptFile(Path input, Path output, Path privateKeyPath, String passphrase)
             throws IOException, PGPException {
-        try (InputStream encryptedData = PGPUtil.getDecoderStream(Files.newInputStream(input));
+
+        try (InputStream encryptedIn = PGPUtil.getDecoderStream(Files.newInputStream(input));
              InputStream keyIn = PGPUtil.getDecoderStream(Files.newInputStream(privateKeyPath))) {
 
             PGPSecretKey secretKey = findSecretKey(keyIn);
             if (secretKey == null) {
-                throw new IllegalArgumentException("Aucune clé privée trouvée dans " + privateKeyPath);
+                throw new IllegalArgumentException("Aucune clé secrète valide trouvée");
             }
 
             PGPPrivateKey privateKey = secretKey.extractPrivateKey(
-                    new JcePBESecretKeyDecryptorBuilder().setProvider("BC").build(passphrase.toCharArray())
-            );
+                    new JcePBESecretKeyDecryptorBuilder().setProvider("BC")
+                            .build(passphrase.toCharArray()));
 
-            PGPObjectFactory pgpF = new PGPObjectFactory(encryptedData, new JcaKeyFingerprintCalculator());
+            PGPObjectFactory pgpF = new PGPObjectFactory(encryptedIn, new JcaKeyFingerprintCalculator());
             Object o = pgpF.nextObject();
-            PGPEncryptedDataList encList = (o instanceof PGPEncryptedDataList)
-                    ? (PGPEncryptedDataList) o
+            PGPEncryptedDataList encList = (o instanceof PGPEncryptedDataList encListO)
+                    ? encListO
                     : (PGPEncryptedDataList) pgpF.nextObject();
 
-            PGPPublicKeyEncryptedData encData = (PGPPublicKeyEncryptedData)
-                    encList.getEncryptedDataObjects().next();
+            PGPPublicKeyEncryptedData encData =
+                    (PGPPublicKeyEncryptedData) encList.getEncryptedDataObjects().next();
 
-            try (InputStream clearData = encData.getDataStream(
-                    new JcePublicKeyDataDecryptorFactoryBuilder().setProvider("BC").build(privateKey));
-                 OutputStream out = Files.newOutputStream(output)) {
+            try (InputStream clear = encData.getDataStream(
+                    new JcePublicKeyDataDecryptorFactoryBuilder()
+                            .setProvider("BC")
+                            .build(privateKey))) {
 
-                PGPObjectFactory plainFact = new PGPObjectFactory(clearData, new JcaKeyFingerprintCalculator());
+                PGPObjectFactory plainFact = new PGPObjectFactory(clear, new JcaKeyFingerprintCalculator());
                 Object message = plainFact.nextObject();
 
-                if (message instanceof PGPCompressedData compressedData) {
-                    plainFact = new PGPObjectFactory(compressedData.getDataStream(), new JcaKeyFingerprintCalculator());
+                if (message instanceof PGPCompressedData cData) {
+                    plainFact = new PGPObjectFactory(cData.getDataStream(), new JcaKeyFingerprintCalculator());
                     message = plainFact.nextObject();
                 }
 
-                if (message instanceof PGPLiteralData literalData) {
-                    try (InputStream unc = literalData.getInputStream()) {
+                if (message instanceof PGPLiteralData literal) {
+                    try (InputStream unc = literal.getInputStream();
+                         OutputStream out = Files.newOutputStream(output)) {
                         unc.transferTo(out);
                     }
                 } else {
-                    throw new PGPException("Le message PGP ne contient pas de données littérales.");
+                    throw new PGPException("Message inattendu : " + message.getClass());
+                }
+
+                if (encData.isIntegrityProtected() && !encData.verify()) {
+                    throw new PGPException("Échec vérification d'intégrité !");
                 }
             }
         }
     }
 
+    // Helpers
+    private static PGPPublicKey findEncryptionKey(PGPPublicKeyRing keyRing) {
+        for (PGPPublicKey key : keyRing) {
+            if (key.isEncryptionKey()) return key;
+        }
+        throw new IllegalArgumentException("Pas de clé publique d’encryption trouvée");
+    }
+
     private static PGPSecretKey findSecretKey(InputStream keyIn) throws IOException, PGPException {
-        PGPSecretKeyRingCollection keyRings =
-                new PGPSecretKeyRingCollection(keyIn, new JcaKeyFingerprintCalculator());
-        for (PGPSecretKeyRing keyRing : keyRings) {
-            for (PGPSecretKey key : keyRing) {
+        PGPSecretKeyRingCollection keys = new PGPSecretKeyRingCollection(keyIn, new JcaKeyFingerprintCalculator());
+        for (PGPSecretKeyRing ring : keys) {
+            for (PGPSecretKey key : ring) {
                 if (key.isSigningKey() || !key.isPrivateKeyEmpty()) {
                     return key;
                 }
@@ -116,24 +131,20 @@ public class GpgUtils {
         return null;
     }
 }
-</code></pre>
+```
 UT 
-<pre><code>
-import org.bouncycastle.bcpg.ArmoredOutputStream;
-import org.bouncycastle.openpgp.*;
-import org.bouncycastle.openpgp.operator.jcajce.*;
+```
+package fr.calitech.test.batch.backend.utils;
+
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import java.io.*;
 import java.nio.file.*;
-import java.security.*;
-import java.util.Date;
+import java.security.Security;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
 class GpgUtilsTest {
-
     private static Path privateKeyFile;
     private static Path publicKeyFile;
 
@@ -141,75 +152,28 @@ class GpgUtilsTest {
     static void setupKeys() throws Exception {
         Security.addProvider(new org.bouncycastle.jce.provider.BouncyCastleProvider());
 
-        // Génère une paire de clés RSA temporaire
-        KeyPairGenerator kpg = KeyPairGenerator.getInstance("RSA", "BC");
-        kpg.initialize(2048);
-        KeyPair kp = kpg.generateKeyPair();
+        privateKeyFile = toPath("pgp/private.asc");
+        publicKeyFile = toPath("pgp/public.asc");
+    }
 
-        // Crée une clé secrète et publique PGP
-        PGPKeyPair pgpKp = new JcaPGPKeyPair(PGPPublicKey.RSA_GENERAL, kp, new Date());
-        PGPSecretKey secretKey = new PGPSecretKey(
-                PGPSignature.DEFAULT_CERTIFICATION,
-                pgpKp,
-                "test@example.com",
-                null, null, null,
-                new JcaPGPContentSignerBuilder(pgpKp.getPublicKey().getAlgorithm(), PGPUtil.SHA256).setProvider("BC"),
-                new JcePBESecretKeyEncryptorBuilder(PGPEncryptedData.AES_256, new JcaPGPDigestCalculatorProviderBuilder().build())
-                        .setProvider("BC")
-                        .build("password".toCharArray())
-        );
-        PGPPublicKey publicKey = secretKey.getPublicKey();
-
-        // Écrit les clés dans des fichiers temporaires ASCII armor
-        privateKeyFile = Files.createTempFile("private", ".asc");
-        publicKeyFile = Files.createTempFile("public", ".asc");
-
-        try (ArmoredOutputStream out = new ArmoredOutputStream(Files.newOutputStream(privateKeyFile))) {
-            secretKey.encode(out);
-        }
-        try (ArmoredOutputStream out = new ArmoredOutputStream(Files.newOutputStream(publicKeyFile))) {
-            publicKey.encode(out);
-        }
+    private static Path toPath(String resourcePath) throws Exception {
+        return Path.of(GpgUtilsTest.class.getClassLoader().getResource(resourcePath).toURI());
     }
 
     @Test
-    void shouldDecryptEncryptedFile() throws Exception {
-        // 🔹 Fichier à chiffrer
-        Path plainFile = Files.createTempFile("plain", ".txt");
-        Files.writeString(plainFile, "Bonjour BouncyCastle!");
+    void shouldEncryptAndDecryptFile() throws Exception {
+        Path plain = Files.createTempFile("plain", ".txt");
+        Files.writeString(plain, "content to encrypt !");
 
-        // 🔹 Fichier chiffré + fichier déchiffré
-        Path encryptedFile = Files.createTempFile("encrypted", ".gpg");
-        Path decryptedFile = Files.createTempFile("decrypted", ".txt");
+        Path encrypted = Files.createTempFile("encrypted", ".gpg");
+        Path decrypted = Files.createTempFile("decrypted", ".txt");
 
-        // 🔹 Chiffrement (simple helper ci-dessous)
-        GpgUtils.encryptFile(plainFile, encryptedFile, publicKeyFile);
+        GpgUtils.encryptFile(plain, encrypted, publicKeyFile);
+        GpgUtils.decryptFile(encrypted, decrypted, privateKeyFile, "password");
 
-        // 🔹 Déchiffrement avec ton utilitaire
-        GpgUtils.decryptFile(encryptedFile, decryptedFile, privateKeyFile, "password");
-
-        // ✅ Vérifie le résultat
-        String result = Files.readString(decryptedFile);
-        assertThat(result).isEqualTo("Bonjour BouncyCastle!");
+        String content = Files.readString(decrypted);
+        assertThat(content).isEqualTo("content to encrypt !");
     }
 }
-</code></pre>
 
-<p class="p1"><span class="s1"><hr></span></p>
-<p class="p1"><span class="s1"><h3><b>⚙️ Maven dependency</b></h3></span></p>
-
-
-<pre><code>&lt;dependency&gt;
-  &lt;groupId&gt;org.bouncycastle&lt;/groupId&gt;
-  &lt;artifactId&gt;bcprov-jdk18on&lt;/artifactId&gt;
-  &lt;version&gt;1.78&lt;/version&gt;
-&lt;/dependency&gt;
-&lt;dependency&gt;
-  &lt;groupId&gt;org.bouncycastle&lt;/groupId&gt;
-  &lt;artifactId&gt;bcpg-jdk18on&lt;/artifactId&gt;
-  &lt;version&gt;1.78&lt;/version&gt;
-&lt;/dependency&gt;</code></pre>
-
-
-</body>
-</html>
+```
