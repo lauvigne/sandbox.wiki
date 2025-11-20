@@ -1,3 +1,4 @@
+```
 Group;Type;Title;Description (EN);Initial (FR)
 Model Management;User Story;Add a model and create Git repository;"Ability to add a new model that automatically creates a Git repository and synchronizes rights with MyAccess.";"Ajouter un modèle création de  repository git gestion des droits synchronisation avec gîte délégation des droits avec adhérence à des rôles my access"
 External Integrations;Requirement;Use external repositories;"Reuse and integrate elements from external systems such as Process Library, Risk360, CMDB, Application Card.";"utilisation des éléments dans des applications externes Process library Risk 360 CMDB application card autres"
@@ -92,3 +93,4 @@ Rendering;Requirement;Inventory of graphical objects;"Inventory all graphical ob
 Data Management;Requirement;Define a data dictionary;"Define a complete data dictionary for the system.";"doit-on définir un dictionnaire ? => ok"
 Data Management;Question;Need for data lineage;"Clarify whether data lineage is required (likely not at this stage).";"doit-on définir du Data lignage ? pour moi non à demander !"
 Data Management;Question;Need for data quality;"Determine if data quality rules are required for imported data (likely unnecessary now).";"définir de la data quality ?  Est-ce nécessaire pour les import data , type lakehouse ? pour moi ce n'est pas nécessaire."
+```
