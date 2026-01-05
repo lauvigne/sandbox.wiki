@@ -95,19 +95,39 @@ public final class PgpDecryptor {
     }
 
     private static PGPPrivateKey findPrivateKey(PGPSecretKeyRingCollection secretKeys,
-                                                long keyID,
-                                                char[] passphrase) throws PGPException {
-        PGPSecretKey secretKey = secretKeys.getSecretKey(keyID);
-        if (secretKey == null) return null;
+                                           KeyIdentifier keyIdentifier,
+                                           char[] passphrase) throws PGPException {
 
-        PBESecretKeyDecryptor decryptor = new JcePBESecretKeyDecryptorBuilder()
-                .setProvider(BouncyCastleProvider.PROVIDER_NAME)
-                .build(passphrase);
+    PBESecretKeyDecryptor decryptor =
+            new JcePBESecretKeyDecryptorBuilder()
+                    .setProvider("BC")
+                    .build(passphrase);
 
-        return secretKey.extractPrivateKey(new JcePBESecretKeyDecryptorBuilder()
-                .setProvider(BouncyCastleProvider.PROVIDER_NAME)
-                .build(passphrase));
+    // 1️⃣ Lookup direct via KeyIdentifier (le plus efficace)
+    PGPSecretKey secretKey = secretKeys.getSecretKey(keyIdentifier);
+    if (secretKey != null) {
+        return secretKey.extractPrivateKey(decryptor);
     }
+
+    // 2️⃣ Fallback : scan complet (utile si keyring exotique / sous-clés)
+    @SuppressWarnings("unchecked")
+    Iterator<PGPSecretKeyRing> rings = secretKeys.getKeyRings();
+    while (rings.hasNext()) {
+        PGPSecretKeyRing ring = rings.next();
+
+        @SuppressWarnings("unchecked")
+        Iterator<PGPSecretKey> keys = ring.getSecretKeys();
+        while (keys.hasNext()) {
+            PGPSecretKey k = keys.next();
+
+            if (k.getKeyIdentifier().equals(keyIdentifier)) {
+                return k.extractPrivateKey(decryptor);
+            }
+        }
+    }
+
+    return null; // aucune clé correspondante
+}
 
     private static byte[] extractPayloadBytes(InputStream clear) throws IOException, PGPException {
         PGPObjectFactory plainFact = new PGPObjectFactory(clear, new JcaKeyFingerprintCalculator());
